@@ -24,7 +24,7 @@ app.get('/api/repo-files', async (_req, res) => {
   }
 });
 
-app.get('*', (_req, res) => {
+app.get('/{*splat}', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

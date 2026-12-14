@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.VentixLauncher" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/ventix_bg_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="p">shortEdges</item>
+    </style>
+
+    <style name="Theme.VentixLauncher.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/ventix_bg_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_ventix_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/ventix_surface</item>
+        <item name="postSplashScreenTheme">@style/Theme.VentixLauncher</item>
+    </style>
+</resources>

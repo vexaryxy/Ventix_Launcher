@@ -1,0 +1,81 @@
+name: Build VENTIX Launcher APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Assemble Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Prepare Release Keystore (if configured)
+        id: keystore
+        run: |
+          if [ -n "${{ secrets.VENTIX_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.VENTIX_KEYSTORE_BASE64 }}" | base64 --decode > release.keystore
+            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Build Signed Release APK
+        if: steps.keystore.outputs.has_release_keystore == 'true'
+        env:
+          VENTIX_KEYSTORE_PATH: release.keystore
+          VENTIX_KEYSTORE_PASSWORD: ${{ secrets.VENTIX_KEYSTORE_PASSWORD }}
+          VENTIX_KEY_ALIAS: ${{ secrets.VENTIX_KEY_ALIAS }}
+          VENTIX_KEY_PASSWORD: ${{ secrets.VENTIX_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f release.keystore
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VENTIX-Launcher-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Signed Release APK
+        if: steps.keystore.outputs.has_release_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VENTIX-Launcher-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Signing notice
+        if: steps.keystore.outputs.has_release_keystore != 'true'
+        run: |
+          echo "### Debug APK built successfully" >> "$GITHUB_STEP_SUMMARY"
+          echo "Para generar también el APK **Release** con firma estable entre actualizaciones, añade los secretos \`VENTIX_KEYSTORE_BASE64\`, \`VENTIX_KEYSTORE_PASSWORD\`, \`VENTIX_KEY_ALIAS\` y \`VENTIX_KEY_PASSWORD\` en **Settings > Secrets and variables > Actions** (consulta el README.md)." >> "$GITHUB_STEP_SUMMARY"

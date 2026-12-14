@@ -108,8 +108,14 @@ data class MinecraftStatus(
     val versionName: String? = null,
     val versionCode: Long? = null,
     val lastUpdatedMillis: Long? = null,
-    val isTrialInstalled: Boolean = false
+    val isTrialInstalled: Boolean = false,
+    val installerPackage: String? = null,
+    val isFromPlayStore: Boolean = false,
+    val primaryAbi: String? = null,
+    val splitCount: Int = 0,
+    val apkPaths: List<String> = emptyList()
 )
 
 const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
 const val MINECRAFT_TRIAL_PACKAGE = "com.mojang.minecrafttrialpe"
+const val PLAY_STORE_PACKAGE = "com.android.vending"

@@ -7,11 +7,13 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.core.net.toUri
 import com.veyrion.ventixlauncher.model.MINECRAFT_PACKAGE
 import com.veyrion.ventixlauncher.model.MINECRAFT_TRIAL_PACKAGE
 import com.veyrion.ventixlauncher.model.MinecraftStatus
+import com.veyrion.ventixlauncher.model.PLAY_STORE_PACKAGE
 import com.veyrion.ventixlauncher.model.ServerEntry
 
 object MinecraftBridge {
@@ -38,6 +40,20 @@ object MinecraftBridge {
             }
         }
 
+        val installerPackage = if (mainPackageInfo != null) {
+            resolveInstallerPackage(pm, MINECRAFT_PACKAGE)
+        } else {
+            null
+        }
+
+        val apkPaths = buildList {
+            mainPackageInfo?.applicationInfo?.sourceDir?.takeIf { it.isNotBlank() }?.let { add(it) }
+            mainPackageInfo?.applicationInfo?.splitSourceDirs?.forEach { split ->
+                if (!split.isNullOrBlank()) add(split)
+            }
+        }
+        val splitCount = mainPackageInfo?.applicationInfo?.splitSourceDirs?.size ?: 0
+
         return MinecraftStatus(
             isInstalled = mainPackageInfo != null,
             canLaunch = launchIntent != null,
@@ -46,8 +62,35 @@ object MinecraftBridge {
             versionName = mainPackageInfo?.versionName,
             versionCode = versionCode,
             lastUpdatedMillis = mainPackageInfo?.lastUpdateTime,
-            isTrialInstalled = trialPackageInfo != null
+            isTrialInstalled = trialPackageInfo != null,
+            installerPackage = installerPackage,
+            isFromPlayStore = installerPackage == PLAY_STORE_PACKAGE,
+            primaryAbi = detectPreferredAbi(),
+            splitCount = splitCount,
+            apkPaths = apkPaths
         )
+    }
+
+    fun detectPreferredAbi(): String {
+        return if (Process.is64Bit()) {
+            Build.SUPPORTED_64_BIT_ABIS.firstOrNull() ?: "arm64-v8a"
+        } else {
+            Build.SUPPORTED_32_BIT_ABIS.firstOrNull() ?: "armeabi-v7a"
+        }
+    }
+
+    private fun resolveInstallerPackage(pm: PackageManager, packageName: String): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sourceInfo = pm.getInstallSourceInfo(packageName)
+                sourceInfo.installingPackageName ?: sourceInfo.initiatingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(packageName)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun launchMinecraft(context: Context): Result<Unit> {

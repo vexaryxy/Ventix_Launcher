@@ -7,6 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.veyrion.ventixlauncher.data.LauncherPreferencesRepository
 import com.veyrion.ventixlauncher.data.MinecraftBridge
+import com.veyrion.ventixlauncher.experimental.runtime.ImportProgressState
+import com.veyrion.ventixlauncher.experimental.runtime.RuntimePrepReport
+import com.veyrion.ventixlauncher.experimental.runtime.VentixManagedVersion
+import com.veyrion.ventixlauncher.experimental.runtime.VentixRuntimePreparer
+import com.veyrion.ventixlauncher.experimental.runtime.VentixVersionManager
 import com.veyrion.ventixlauncher.model.LauncherSection
 import com.veyrion.ventixlauncher.model.LauncherSettings
 import com.veyrion.ventixlauncher.model.MinecraftStatus
@@ -14,6 +19,7 @@ import com.veyrion.ventixlauncher.model.ServerEntry
 import com.veyrion.ventixlauncher.model.VentixThemePreset
 import com.veyrion.ventixlauncher.model.WorldEntry
 import com.veyrion.ventixlauncher.model.WorldGameMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,8 +28,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
+
+data class ExperimentalRuntimeUiState(
+    val managedVersions: List<VentixManagedVersion> = emptyList(),
+    val importProgress: ImportProgressState = ImportProgressState(),
+    val isPreparingRuntime: Boolean = false,
+    val runtimePrepReport: RuntimePrepReport? = null
+)
 
 data class LauncherUiState(
     val currentSection: LauncherSection = LauncherSection.HOME,
@@ -32,12 +47,14 @@ data class LauncherUiState(
     val worlds: List<WorldEntry> = emptyList(),
     val servers: List<ServerEntry> = emptyList(),
     val showNotInstalledDialog: Boolean = false,
-    val showConfirmLaunchDialog: Boolean = false
+    val showConfirmLaunchDialog: Boolean = false,
+    val experimentalRuntime: ExperimentalRuntimeUiState = ExperimentalRuntimeUiState()
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LauncherPreferencesRepository(application.applicationContext)
+    private val versionManager = VentixVersionManager(application.applicationContext)
 
     private val currentSection = MutableStateFlow(LauncherSection.HOME)
     private val minecraftStatus = MutableStateFlow(
@@ -45,6 +62,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     )
     private val showNotInstalledDialog = MutableStateFlow(false)
     private val showConfirmLaunchDialog = MutableStateFlow(false)
+    private val experimentalRuntime = MutableStateFlow(
+        ExperimentalRuntimeUiState(
+            managedVersions = versionManager.listManagedVersions()
+        )
+    )
 
     private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
@@ -56,7 +78,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         repository.worldsFlow,
         repository.serversFlow,
         showNotInstalledDialog,
-        showConfirmLaunchDialog
+        showConfirmLaunchDialog,
+        experimentalRuntime
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         LauncherUiState(
@@ -66,13 +89,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             worlds = values[3] as List<WorldEntry>,
             servers = values[4] as List<ServerEntry>,
             showNotInstalledDialog = values[5] as Boolean,
-            showConfirmLaunchDialog = values[6] as Boolean
+            showConfirmLaunchDialog = values[6] as Boolean,
+            experimentalRuntime = values[7] as ExperimentalRuntimeUiState
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = LauncherUiState(
-            minecraftStatus = minecraftStatus.value
+            minecraftStatus = minecraftStatus.value,
+            experimentalRuntime = experimentalRuntime.value
         )
     )
 
@@ -86,6 +111,147 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshMinecraftStatus() {
         minecraftStatus.value = MinecraftBridge.inspectInstallation(getApplication())
+        refreshManagedVersions()
+    }
+
+    fun refreshManagedVersions() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val versions = versionManager.listManagedVersions()
+            experimentalRuntime.update { it.copy(managedVersions = versions) }
+        }
+    }
+
+    fun importMinecraftArchive(uri: Uri) {
+        if (experimentalRuntime.value.importProgress.isImporting) return
+        viewModelScope.launch {
+            experimentalRuntime.update {
+                it.copy(
+                    importProgress = ImportProgressState(
+                        isImporting = true,
+                        stageLabel = "Preparando importación…"
+                    )
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                versionManager.importOfficialArchive(
+                    context = getApplication(),
+                    uri = uri,
+                    onProgress = { label ->
+                        experimentalRuntime.update {
+                            it.copy(
+                                importProgress = ImportProgressState(
+                                    isImporting = true,
+                                    stageLabel = label
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+            val updatedList = withContext(Dispatchers.IO) {
+                versionManager.listManagedVersions()
+            }
+            experimentalRuntime.update {
+                it.copy(
+                    managedVersions = updatedList,
+                    importProgress = ImportProgressState()
+                )
+            }
+            result.onSuccess { profile ->
+                _toastMessages.tryEmit("Versión ${profile.versionName} importada al entorno de VENTIX.")
+            }.onFailure { error ->
+                _toastMessages.tryEmit(error.message ?: "No se pudo importar el paquete de Minecraft.")
+            }
+        }
+    }
+
+    fun prepareInstalledPlayStoreEnvironment() {
+        if (experimentalRuntime.value.isPreparingRuntime) return
+        val status = MinecraftBridge.inspectInstallation(getApplication())
+        minecraftStatus.value = status
+        if (!status.isInstalled) {
+            showNotInstalledDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            experimentalRuntime.update { it.copy(isPreparingRuntime = true) }
+            val outcome = withContext(Dispatchers.IO) {
+                val registered = versionManager.registerOrUpdateInstalledPlayStoreProfile(status)
+                registered.map { profile ->
+                    VentixRuntimePreparer.prepareAndAudit(
+                        context = getApplication(),
+                        versionManager = versionManager,
+                        profile = profile
+                    )
+                }
+            }
+            val updatedList = withContext(Dispatchers.IO) {
+                versionManager.listManagedVersions()
+            }
+            outcome.onSuccess { report ->
+                experimentalRuntime.update {
+                    it.copy(
+                        managedVersions = updatedList,
+                        isPreparingRuntime = false,
+                        runtimePrepReport = report
+                    )
+                }
+                _toastMessages.tryEmit("Entorno Stage 1 preparado para ${report.targetLabel}.")
+            }.onFailure { error ->
+                experimentalRuntime.update { it.copy(isPreparingRuntime = false) }
+                _toastMessages.tryEmit(error.message ?: "Error al preparar el entorno.")
+            }
+        }
+    }
+
+    fun prepareManagedVersionEnvironment(versionId: String) {
+        if (experimentalRuntime.value.isPreparingRuntime) return
+        viewModelScope.launch {
+            experimentalRuntime.update { it.copy(isPreparingRuntime = true) }
+            val report = withContext(Dispatchers.IO) {
+                val profile = versionManager.getManagedVersion(versionId) ?: return@withContext null
+                VentixRuntimePreparer.prepareAndAudit(
+                    context = getApplication(),
+                    versionManager = versionManager,
+                    profile = profile
+                )
+            }
+            val updatedList = withContext(Dispatchers.IO) {
+                versionManager.listManagedVersions()
+            }
+            experimentalRuntime.update {
+                it.copy(
+                    managedVersions = updatedList,
+                    isPreparingRuntime = false,
+                    runtimePrepReport = report ?: it.runtimePrepReport
+                )
+            }
+            if (report != null) {
+                _toastMessages.tryEmit("Entorno verificado para ${report.targetLabel}.")
+            } else {
+                _toastMessages.tryEmit("No se encontró el perfil seleccionado.")
+            }
+        }
+    }
+
+    fun deleteManagedVersion(versionId: String) {
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                versionManager.deleteManagedVersion(versionId)
+            }
+            val updatedList = withContext(Dispatchers.IO) {
+                versionManager.listManagedVersions()
+            }
+            experimentalRuntime.update { state ->
+                state.copy(
+                    managedVersions = updatedList,
+                    runtimePrepReport = state.runtimePrepReport?.takeUnless { it.targetId == versionId }
+                )
+            }
+            if (deleted) {
+                _toastMessages.tryEmit("Perfil eliminado del entorno experimental.")
+            }
+        }
     }
 
     fun onPlayClicked() {

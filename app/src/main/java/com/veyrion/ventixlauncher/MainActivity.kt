@@ -134,6 +134,15 @@ private fun VentixLauncherApp(viewModel: LauncherViewModel) {
         }
     }
 
+    // Document picker for official .apk / .apks / .xapk packages (Stage 1 environment manager)
+    val minecraftArchivePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importMinecraftArchive(uri)
+        }
+    }
+
     VentixTheme(settings = uiState.settings) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 1. Live MP4 Video Background (ExoPlayer) + animated fallback + readability scrim
@@ -185,6 +194,7 @@ private fun VentixLauncherApp(viewModel: LauncherViewModel) {
 
                         LauncherSection.LIBRARY -> LibraryScreen(
                             minecraftStatus = uiState.minecraftStatus,
+                            experimentalRuntime = uiState.experimentalRuntime,
                             worldsCount = uiState.worlds.size,
                             serversCount = uiState.servers.size,
                             onRefreshStatus = viewModel::refreshMinecraftStatus,
@@ -194,6 +204,12 @@ private fun VentixLauncherApp(viewModel: LauncherViewModel) {
                             onImportPackageClick = {
                                 minecraftFilePicker.launch(arrayOf("*/*"))
                             },
+                            onImportArchiveClick = {
+                                minecraftArchivePicker.launch(arrayOf("*/*"))
+                            },
+                            onPrepareInstalledRuntime = viewModel::prepareInstalledPlayStoreEnvironment,
+                            onPrepareManagedVersion = viewModel::prepareManagedVersionEnvironment,
+                            onDeleteManagedVersion = viewModel::deleteManagedVersion,
                             onNavigate = viewModel::navigateTo
                         )
 
